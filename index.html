@@ -85,6 +85,9 @@ body:not(.ed) .tools,body:not(.ed) .x,body:not(.ed) .big.new,body:not(.ed) .ed-o
 .addr li.mut{color:var(--muted);border-left-color:var(--line);border-style:dashed}
 .x2{all:unset;cursor:pointer;width:28px;height:28px;border-radius:50%;text-align:center;line-height:28px;background:var(--pill);color:var(--muted);flex:none}
 .addrow{display:flex;gap:8px;margin-top:12px}
+.foot{text-align:center;margin-top:36px}
+.foot button{all:unset;cursor:pointer;color:var(--muted);font-size:12px;opacity:.6}
+.foot button:hover{opacity:1}
 .wide{width:100%;margin-top:16px;padding:15px;text-transform:uppercase;letter-spacing:.08em}
 .sug{background:var(--surface);border:1px dashed var(--line);border-radius:16px;padding:14px 16px;margin-bottom:8px}
 .sug small{display:block;color:var(--muted)}
@@ -123,6 +126,7 @@ body:not(.ed) .tools,body:not(.ed) .x,body:not(.ed) .big.new,body:not(.ed) .ed-o
     <div class="grid" id="grid"></div>
     <div id="det" hidden></div>
   </section>
+  <div class="foot"><button id="acc">Acceso editores</button></div>
 </div>
 
 <dialog id="dlg">
@@ -138,18 +142,21 @@ body:not(.ed) .tools,body:not(.ed) .x,body:not(.ed) .big.new,body:not(.ed) .ed-o
   <div id="g-who"><label for="f-who">Tu nombre</label><input id="f-who" maxlength="60"></div>
   <div id="g-dir"><label for="f-dir">Dirección</label><input id="f-dir" maxlength="120"></div>
   <div id="g-com"><label for="f-com">Comentario (opcional)</label><textarea id="f-com" maxlength="300"></textarea></div>
+  <div id="g-mail"><label for="f-mail">Correo</label><input id="f-mail" type="email" autocomplete="username"></div>
+  <div id="g-pass"><label for="f-pass">Contraseña</label><input id="f-pass" type="password" autocomplete="current-password"></div>
   <div class="err" id="err" role="alert"></div>
   <div class="row"><button class="btn" id="cancel">Cancelar</button><button class="btn pri" id="save">Guardar</button></div>
 </dialog>
 <div id="toast"></div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
 <script>
 const $=s=>document.querySelector(s);
-const ED=location.hash==='#editar';
-document.body.classList.toggle('ed',ED);
-document.querySelectorAll('[data-b]').forEach(el=>el.contentEditable=ED);
+let ED=false,user=null;
+const sb=supabase.createClient('https://fltjhoptxlezxhqrjthd.supabase.co','sb_publishable_k-dO_KSlTcu7E4sDAgcyQg_7k-boSxs');
+document.querySelectorAll('[data-b]').forEach(el=>el.contentEditable=false);
 const KEY='prototipo-secciones-v2';
-const uid=()=>Math.random().toString(36).slice(2,9);
+const uid=()=>crypto.randomUUID();
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const PAL={green:['#059669','#fff'],amber:['#fbbf24','#78350f'],slate:['#1f2937','#fff'],indigo:['#4f46e5','#fff'],rose:['#e11d48','#fff']};
 const ph=(t,c)=>'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="'+c+'"/><text x="200" y="160" font-size="28" fill="#fff" text-anchor="middle" font-family="sans-serif">'+t+'</text></svg>');
@@ -168,8 +175,45 @@ function seed(){return{view:'home',
      {id:uid(),type:'link',title:'Guía de inicio',body:'https://example.com'}]}]};}
 function mig(d){if(d.brand&&d.brand.name==='Mi espacio')d.brand.name='Congregación Sur';if(d.brand&&d.brand.hero==='Bienvenido a'){d.brand.hero='Congregación';d.brand.accent='Sur';d.brand.sub='Información de la congregación'}const b=d.sections.find(s=>s.id==='b');if(b){if(b.name==='Tablero')b.name='Tablero de anuncios';if(!b.items.some(i=>i.type==='image'))['Asignaciones','Reunión Vida y Ministerio','Discursos Públicos'].forEach((t,i)=>b.items.push({id:uid(),type:'image',title:t,body:ph(t,['#b7791f','#2f6fdb','#7c3aed'][i])}))}return d}
 function load(){try{const r=localStorage.getItem(KEY);if(r){const d=JSON.parse(r);if(d&&d.sections)return mig(d)}}catch(e){}return mig(seed())}
-let S=load();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('No se pudo guardar: almacenamiento lleno')}}
+let S={view:'home',terr:null,brand:{name:'',hero:'',accent:'',sub:''},sections:[]};
+let last='',tm,known={s:[],i:[],q:[]};
+const sig=()=>JSON.stringify([S.brand,S.sections]);
+const ids=()=>({s:S.sections.map(s=>s.id),i:S.sections.flatMap(s=>s.items.map(i=>i.id)),q:S.sections.flatMap(s=>s.items.flatMap(i=>(i.sugg||[]).map(q=>q.id)))});
+async function init(){
+  const r=await Promise.all([sb.from('settings').select('*'),sb.from('sections').select('*').order('position'),sb.from('items').select('*').order('position'),sb.from('addresses').select('*').order('created_at'),sb.from('suggestions').select('*').order('created_at')]);
+  if(r[1].error){toast('No se pudo cargar la informaci\u00f3n');return}
+  const br={};(r[0].data||[]).forEach(x=>br[x.key]=x.value);
+  S.brand={name:'',hero:'',accent:'',sub:'',...br};
+  S.sections=(r[1].data||[]).map(s=>({id:s.id,name:s.name,sub:s.sub,color:s.color,emoji:s.emoji,map:s.map_url||'',items:[]}));
+  const m={};
+  (r[2].data||[]).forEach(i=>{const it={id:i.id,type:i.type,title:i.title,body:i.body,addr:[],sugg:[]};m[i.id]=it;const s=S.sections.find(x=>x.id===i.section_id);if(s)s.items.push(it)});
+  (r[3].data||[]).forEach(a=>m[a.item_id]&&m[a.item_id].addr.push(a.address));
+  (r[4].data||[]).forEach(q=>m[q.item_id]&&m[q.item_id].sugg.push({id:q.id,who:q.who,dir:q.address,com:q.comment,at:new Date(q.created_at).toLocaleDateString('es')}));
+  known=ids();last=sig();render();
+}
+function save(){if(!user)return;clearTimeout(tm);tm=setTimeout(push,700)}
+async function push(){
+  const g=sig();if(g===last)return;
+  const c=ids(),ok=async p=>{const x=await p;if(x.error)throw x.error};
+  try{
+    for(const [t,k] of [['suggestions','q'],['items','i'],['sections','s']]){
+      const gone=known[k].filter(x=>!c[k].includes(x));
+      if(gone.length)await ok(sb.from(t).delete().in('id',gone));
+    }
+    await ok(sb.from('settings').upsert(Object.entries(S.brand).map(([key,value])=>({key,value}))));
+    await ok(sb.from('sections').upsert(S.sections.map((s,i)=>({id:s.id,name:s.name,sub:s.sub||'',color:s.color,emoji:s.emoji||'\ud83d\udcc1',map_url:s.map||null,position:i}))));
+    const its=[],adr=[],t0=Date.now();
+    S.sections.forEach(s=>s.items.forEach((it,i)=>{its.push({id:it.id,section_id:s.id,type:it.type,title:it.title||'',body:it.body||'',position:i});(it.addr||[]).forEach(a=>adr.push({item_id:it.id,address:a,created_at:new Date(t0+adr.length).toISOString()}))}));
+    if(its.length){await ok(sb.from('items').upsert(its));await ok(sb.from('addresses').delete().in('item_id',c.i));if(adr.length)await ok(sb.from('addresses').insert(adr))}
+    known=c;last=g;
+  }catch(e){toast('No se pudieron guardar los cambios')}
+}
+async function up(du){
+  const b=await (await fetch(du)).blob(),f=uid()+'.jpg';
+  const x=await sb.storage.from('imagenes').upload(f,b,{contentType:'image/jpeg'});
+  if(x.error)throw x.error;
+  return sb.storage.from('imagenes').getPublicUrl(f).data.publicUrl;
+}
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',2800)}
 const cur=()=>S.sections.find(s=>s.id===S.view);
 const col=s=>PAL[s.color]||PAL.indigo;
@@ -247,11 +291,12 @@ const CFG={
   link:{h:'Añadir enlace',show:['title','url']},
   data:{h:'Añadir dato',show:['title','val']},
   map:{h:'Mapa de la congregación',show:['file']},
-  sug:{h:'Informar nuevo no visitar',show:['who','dir','com']}};
+  sug:{h:'Informar nuevo no visitar',show:['who','dir','com']},
+  login:{h:'Acceso editores',show:['mail','pass']}};
 function openDlg(m){
-  mode=m;$('#dh').textContent=CFG[m].h;$('#save').textContent=m==='sug'?'Enviar':'Guardar';
-  ['title','sub','emoji','color','body','val','url','file','who','dir','com'].forEach(k=>$('#g-'+k).style.display=CFG[m].show.includes(k)?'':'none');
-  ['title','sub','emoji','body','val','url','file','who','dir','com'].forEach(k=>$('#f-'+k).value='');
+  mode=m;$('#dh').textContent=CFG[m].h;$('#save').textContent=m==='sug'?'Enviar':m==='login'?'Entrar':'Guardar';
+  ['title','sub','emoji','color','body','val','url','file','who','dir','com','mail','pass'].forEach(k=>$('#g-'+k).style.display=CFG[m].show.includes(k)?'':'none');
+  ['title','sub','emoji','body','val','url','file','who','dir','com','mail','pass'].forEach(k=>$('#f-'+k).value='');
   $('#err').textContent='';
   $('#sw').innerHTML=Object.keys(PAL).map(k=>`<button data-c="${k}" style="--c:${PAL[k][0]}" class="${k===pick?'on':''}" aria-label="${k}"></button>`).join('');
   $('#dlg').showModal();
@@ -276,13 +321,19 @@ function shrink(file,max=800){
 }
 $('#save').addEventListener('click',async()=>{
   const title=$('#f-title').value.trim();
+  if(mode==='login'){
+    const x=await sb.auth.signInWithPassword({email:$('#f-mail').value.trim(),password:$('#f-pass').value});
+    if(x.error){$('#err').textContent='Correo o contrase\u00f1a incorrectos.';return}
+    $('#dlg').close();return;
+  }
   if(mode==='sug'){
     const who=$('#f-who').value.trim(),dir=$('#f-dir').value.trim(),com=$('#f-com').value.trim();
     const tr=S.terr&&cur().items.find(i=>i.id===S.terr);
     if(!tr)return;
     if(!who||!dir){$('#err').textContent='Completa tu nombre y la dirección.';return}
-    (tr.sugg=tr.sugg||[]).push({who,dir,com,at:new Date().toLocaleDateString('es')});
-    save();render();$('#dlg').close();toast('Gracias, tu aviso fue enviado');return;
+    const x=await sb.from('suggestions').insert({item_id:tr.id,who,address:dir,comment:com});
+    if(x.error){$('#err').textContent='No se pudo enviar. Intenta de nuevo.';return}
+    $('#dlg').close();toast('Gracias, tu aviso fue enviado');return;
   }
   if(mode==='sec'){
     if(!title){$('#err').textContent='Escribe un nombre para la sección.';return}
@@ -296,7 +347,7 @@ $('#save').addEventListener('click',async()=>{
   if(mode==='image'||mode==='map'){
     const f=$('#f-file').files[0];
     if(!f){$('#err').textContent='Elige una imagen.';return}
-    try{body=await shrink(f,mode==='map'?1400:800)}catch(e){$('#err').textContent='No se pudo leer esa imagen.';return}
+    try{body=await up(await shrink(f,mode==='map'?1400:800))}catch(e){$('#err').textContent='No se pudo subir la imagen.';return}
   }
   if(!body){$('#err').textContent=mode==='link'?'Escribe un enlace válido.':'Completa el campo para guardar.';return}
   if(mode==='map'){cur().map=body;save();render();$('#dlg').close();return}
@@ -323,7 +374,17 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&e.target.dataset&&e.target.dataset.t)e.target.click();
   if(e.key==='Enter'&&e.target.id==='f-addr')$('#addaddr').click();
 });
-render();
+$('#acc').addEventListener('click',()=>user?sb.auth.signOut():openDlg('login'));
+let who_='';
+sb.auth.onAuthStateChange((ev,ses)=>{
+  const id=ses&&ses.user?ses.user.id:'';
+  if(ev!=='INITIAL_SESSION'&&id===who_)return;
+  who_=id;user=ses?ses.user:null;ED=!!user;
+  document.body.classList.toggle('ed',ED);
+  document.querySelectorAll('[data-b]').forEach(el=>el.contentEditable=ED);
+  $('#acc').textContent=user?'Cerrar sesi\u00f3n':'Acceso editores';
+  setTimeout(init,0);
+});
 </script>
 </body>
 </html>
